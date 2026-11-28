@@ -1,4 +1,6 @@
 """Base paper model: MI feature selection -> PCA -> one LightGBM per client -> voting / stacking."""
+from functools import partial
+
 import numpy as np
 from lightgbm import LGBMClassifier
 from sklearn.decomposition import PCA
@@ -13,7 +15,7 @@ def feature_reducer(X, y, k_best=20, n_components=9, fit_rows=50_000, seed=0):
     rng = np.random.default_rng(seed)
     rows = rng.choice(len(X), size=min(fit_rows, len(X)), replace=False)
     k_best = min(k_best, X.shape[1])
-    mi = lambda a, b: mutual_info_classif(a, b, random_state=seed)
+    mi = partial(mutual_info_classif, random_state=seed)  # partial (not lambda) so joblib can save it
     return make_pipeline(
         StandardScaler(),
         SelectKBest(mi, k=k_best),

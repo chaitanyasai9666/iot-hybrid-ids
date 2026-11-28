@@ -7,42 +7,28 @@ import argparse
 import json
 from pathlib import Path
 
-import numpy as np
 from sklearn.metrics import classification_report, f1_score
 from sklearn.model_selection import train_test_split
 
 from ids.data import clean, load_csvs
-from ids.model import feature_reducer, fit_stacker, split_clients, stack, train_clients, vote
-from ids.reduce import class_aware_budgets, kmeans_reduce, uniform_budgets
+from ids.detector import predict, train_bundle
 
 
 def evaluate(X, y, ratio=0.1, n_clients=3, min_per_class=500, seed=0):
-    X_tmp, X_test, y_tmp, y_test = train_test_split(X, y, test_size=0.2, stratify=y, random_state=seed)
-    # Validation split trains the stacking meta-model.
-    X_train, X_val, y_train, y_val = train_test_split(X_tmp, y_tmp, test_size=0.1, stratify=y_tmp, random_state=seed)
-
-    reducer = feature_reducer(X_train, y_train, seed=seed)
-    Z_train, Z_val, Z_test = (reducer.transform(a) for a in (X_train, X_val, X_test))
-    classes = sorted(np.unique(y))
-
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, stratify=y, random_state=seed)
     results = {}
-    for name, budgets in {
-        "uniform (base paper)": uniform_budgets(y_train, ratio),
-        "class-aware (ours)": class_aware_budgets(y_train, ratio, min_per_class),
-    }.items():
-        keep = kmeans_reduce(Z_train, y_train, budgets, seed=seed)
-        Zr, yr = Z_train[keep], y_train[keep]
-        models = train_clients(Zr, yr, split_clients(yr, n_clients, seed), seed)
-        stacker = fit_stacker(models, Z_val, y_val, classes)
-        for ens, pred in {"voting": vote(models, Z_test, classes),
-                          "stacking": stack(models, stacker, Z_test, classes)}.items():
+    for name, reduction in {"uniform (base paper)": "uniform", "class-aware (ours)": "class_aware"}.items():
+        b = train_bundle(X_train, y_train, reduction=reduction, ratio=ratio, n_clients=n_clients,
+                         min_per_class=min_per_class, seed=seed)
+        for ens in ("voting", "stacking"):
+            pred = predict(b, X_test, ens)
             key = f"{name} / {ens}"
             results[key] = {
-                "kept_rows": int(len(keep)),
+                "kept_rows": b["kept_rows"],
                 "macro_f1": float(f1_score(y_test, pred, average="macro")),
                 "report": classification_report(y_test, pred, output_dict=True, zero_division=0),
             }
-            print(f"\n=== {key}  (kept {len(keep)} of {len(y_train)} rows)")
+            print(f"\n=== {key}  (kept {b['kept_rows']} rows)")
             print(classification_report(y_test, pred, digits=4, zero_division=0))
     return results
 
